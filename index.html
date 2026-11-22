@@ -245,28 +245,6 @@
             const cliPackageName = `${appName}.CLI.${cleanVersion}.nupkg`;
             const assetNames = release.assets.map(a => a.name);
 
-            // Verify required assets exist for C# apps
-            if (appLang === "csharp") {
-              const requiredPatterns = [
-                libraryPackageName,
-                cliPackageName,
-                `-${version}-linux-amd64.deb`,
-                `-${version}-linux-amd64.zip`,
-                `-${version}-linux-arm64.deb`,
-                `-${version}-linux-arm64.zip`,
-                `-${version}-win64.zip`
-              ];
-
-              const allAssetsPresent = requiredPatterns.every(pattern => 
-                assetNames.some(name => name.endsWith(pattern) || name.includes(pattern))
-              );
-              const libraryOnlyRelease = assetNames.length === 1 && assetNames.includes(libraryPackageName);
-
-              if (!allAssetsPresent && !libraryOnlyRelease) {
-                return;
-              }
-            }
-
             let basicUserHtml = "";
             let advancedUserHtml = "";
 
@@ -322,7 +300,45 @@
               }
             });
 
+            // If a version has no matching binary assets, dynamically treat it as source-only
             if (!basicUserHtml) {
+              visibleReleaseCount++;
+
+              let sourceOnlyInstallHtml = "";
+              if (appLang === "python") {
+                const pipScript = `pip install --extra-index-url https://numbworks.github.io/pypi ${appName}==${version}`;
+                const dockerScript = `docker run -it python:3.12.5-bookworm /bin/bash\npip install --extra-index-url https://numbworks.github.io/pypi ${appName}==${version}`;
+
+                sourceOnlyInstallHtml = `
+                  <div class="user-section">
+                    <div class="section-title">Install From Source</div>
+                    ${makeCmdBlock("NW's Python Package Index (Requires Python Installed)", pipScript)}
+                    ${makeCmdBlock("Try Out In A Docker Container (Requires Docker Installed)", dockerScript)}
+                  </div>`;
+              } else if (appLang === "csharp") {
+                const nugetLibraryScript = `# Open your terminal and go inside the folder that contains your .csproj\nInvoke-WebRequest -Uri "https://github.com/${GH_ORG}/${appName}/releases/download/${version}/${appName}.${cleanVersion}.nupkg" -OutFile "${appName}.${cleanVersion}.nupkg";\ndotnet add package ${appName} --version ${cleanVersion} --source .`;
+                const nugetToolScript = `Invoke-WebRequest -Uri "https://github.com/${GH_ORG}/${appName}/releases/download/${version}/${appName}.CLI.${cleanVersion}.nupkg" -OutFile "${appName}.CLI.${cleanVersion}.nupkg";\ndotnet tool install --global ${appName}.CLI --version ${cleanVersion} --add-source .;\ndotnet tool list --global`;
+                const dockerScript = `docker run -it --rm mcr.microsoft.com/dotnet/sdk:8.0 bash -c "\n  mkdir -p /tmp/nuget && cd /tmp/nuget && \\\n  curl -L -o tool.nupkg https://github.com/${GH_ORG}/${appName}/releases/download/${version}/${appName}.CLI.${cleanVersion}.nupkg && \\\n  dotnet tool install --global ${appName}.CLI --version ${cleanVersion} --add-source . && \\\n  export PATH=\\\${PATH}:/root/.dotnet/tools && \\\n  bash\n"`;
+
+                sourceOnlyInstallHtml = `
+                  <div class="user-section">
+                    <div class="section-title">Install As NuGet Packages</div>
+                    ${assetNames.includes(libraryPackageName) ? makeCmdBlock("NuGet library (Requires .NET SDK Installed)", nugetLibraryScript) : ""}
+                    ${assetNames.includes(cliPackageName) ? makeCmdBlock("NuGet tool (Requires .NET SDK Installed)", nugetToolScript) : ""}
+                    ${assetNames.includes(cliPackageName) ? makeCmdBlock("Try Out In A Docker Container (Requires Docker Installed)", dockerScript) : ""}
+                  </div>`;
+              }
+
+              const descriptionSnippet = (visibleReleaseCount === 1 && repoDescription) 
+                ? `<div class="repo-description">${repoDescription}</div>` 
+                : '';
+
+              htmlOutput += `
+                <div class="version-block">
+                  <div class="version-title">${appName}-${version}${dateDisplay}</div>
+                  ${descriptionSnippet}
+                  ${sourceOnlyInstallHtml}
+                </div>`;
               return; 
             }
 
@@ -438,7 +454,7 @@
           });
 
           if (visibleReleaseCount === 0) {
-            frame.innerHTML = `<div class="loading">No valid binary releases found for ${appName}.</div>`;
+            frame.innerHTML = `<div class="loading">No valid releases found for ${appName}.</div>`;
           } else {
             frame.innerHTML = htmlOutput;
           }
